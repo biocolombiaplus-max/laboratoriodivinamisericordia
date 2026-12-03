@@ -561,6 +561,13 @@ p { margin: 0; }
 .bs__viewer { height: min(62vh, 720px); border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: var(--bg-2); }
 .bs__viewer iframe { width: 100%; height: 100%; border: 0; }
 .bs__loading { height: 100%; display: grid; place-items: center; color: var(--ink-3); font-weight: 600; padding: 20px; text-align: center; }
+.bs__estado { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: .85rem; padding: 8px 14px; border-radius: 999px; width: fit-content; }
+.bs__estado--completo { background: var(--accent-soft); color: var(--accent-ink); }
+.bs__estado--parcial { background: #fef3c7; color: #92400e; }
+.bs__examenes { display: grid; gap: 6px; }
+.bs__examen-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 12px; background: var(--bg-2); font-size: .88rem; }
+.bs__examen-row.is-pendiente { color: var(--ink-3); }
+.bs__examen-row .tag { font-weight: 700; font-size: .8rem; white-space: nowrap; }
 .bs-hist { display: grid; gap: 8px; }
 .bs-hist h4 { display: flex; gap: 8px; align-items: center; font-size: .95rem; color: var(--primary); margin-bottom: 4px; }
 .bs-hist h4 .ico { color: var(--accent); }

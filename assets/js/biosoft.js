@@ -15,6 +15,26 @@
   var PROJECT = 'biosoft-produccion';
   var KEY = 'AIzaSyD3GrNA36sy4iCszTuPN5Ol2H3KTNbyUQM';
   var BASE = 'https://firestore.googleapis.com/v1/projects/' + PROJECT + '/databases/(default)/documents';
+  var TIMEOUT_MS = 12000;
+
+  /* Un fetch normal nunca expira solo: si la conexión del paciente está mala
+     o Firestore tarda en responder, la promesa se queda pendiente para
+     siempre y el botón de «Consultar» se queda en «Cargando…» sin ningún
+     aviso — el paciente cree que el sitio está roto. Con AbortController se
+     corta a los 12s y se avisa con un error reconocible ("timeout") para que
+     quien llame pueda mostrar un mensaje claro (intentar de nuevo o escribir
+     por WhatsApp) en vez de quedarse colgado. */
+  function fetchConTiempo(url, opts) {
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, TIMEOUT_MS) : null;
+    var finalOpts = ctrl ? Object.assign({}, opts, { signal: ctrl.signal }) : opts;
+    return fetch(url, finalOpts)
+      .catch(function (err) {
+        if (err && err.name === 'AbortError') { var e = new Error('timeout'); e.status = 'timeout'; throw e; }
+        throw err;
+      })
+      .finally(function () { if (timer) clearTimeout(timer); });
+  }
 
   /* Convierte un valor tipado de Firestore REST a JS plano */
   function val(v) {
@@ -36,7 +56,7 @@
   }
 
   function getDoc(path) {
-    return fetch(BASE + '/' + path + '?key=' + KEY, { cache: 'no-store' }).then(function (r) {
+    return fetchConTiempo(BASE + '/' + path + '?key=' + KEY, { cache: 'no-store' }).then(function (r) {
       if (r.status === 404) return null;
       if (!r.ok) { var e = new Error('http_' + r.status); e.status = r.status; throw e; }
       return r.json().then(function (d) { return fields(d.fields); });
@@ -80,10 +100,20 @@
       .then(function (d) { return d && d.pdfDataUrl ? d.pdfDataUrl : null; });
   }
 
+  /* Estado por examen (listo/pendiente) y si el informe es parcial o
+     completo, de otra orden del historial del mismo paciente — lectura
+     puntual por código, igual que getPdf (el documento del paciente ya se
+     validó una vez al consultar; estos códigos salen del propio historial
+     de ESE resultado, nunca de algo que el visitante escriba). */
+  function getInfo(codigo) {
+    return getDoc('resultadosPublicos/' + encodeURIComponent(String(codigo).toUpperCase()))
+      .then(function (d) { return d ? { estadoGeneral: d.estadoGeneral, examenes: d.examenes, pdfDataUrl: d.pdfDataUrl } : null; });
+  }
+
   function findTenantByDomain(host) {
     host = String(host || '').replace(/^www\./, '');
     if (!host) return Promise.resolve(null);
-    return fetch(BASE + ':runQuery?key=' + KEY, {
+    return fetchConTiempo(BASE + ':runQuery?key=' + KEY, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ structuredQuery: {
         from: [{ collectionId: 'demoSitioWeb' }],
@@ -113,7 +143,7 @@
   }
 
   window.BIOSOFT = {
-    getResult: getResult, getPdf: getPdf, getSite: getSite, tenantId: tenantId,
+    getResult: getResult, getPdf: getPdf, getInfo: getInfo, getSite: getSite, tenantId: tenantId,
     findTenantByDomain: findTenantByDomain, pdfBlobUrl: pdfBlobUrl
   };
 })();

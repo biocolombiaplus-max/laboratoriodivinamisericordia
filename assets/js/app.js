@@ -678,6 +678,8 @@
         .catch(function (err) {
           fail(err && err.status === 429
             ? 'El sistema de resultados está recibiendo demasiadas consultas en este momento. Intente más tarde o escríbanos por WhatsApp y se lo enviamos.'
+            : err && err.status === 'timeout'
+            ? 'La consulta está tardando más de lo normal — revise su conexión e intente de nuevo, o escríbanos por WhatsApp y se lo enviamos.'
             : 'No pudimos consultar su resultado en este momento. Intente de nuevo en unos minutos o escríbanos por WhatsApp.');
         })
         .then(function () { btn.disabled = false; btn.classList.remove('loading'); });
@@ -727,11 +729,28 @@
   }
   function showBiosoft(d) {
     // El más reciente de todos (el consultado + su historial) va destacado arriba
-    var todas = [{ codigo: d.codigo, numeroOrden: d.numeroOrden, fechaOrden: d.fechaOrden, pdf: d.pdfDataUrl }]
-      .concat((d.historial || []).map(function (h) { return { codigo: h.codigo, numeroOrden: h.numeroOrden, fechaOrden: h.fechaOrden, pdf: null }; }));
+    var todas = [{ codigo: d.codigo, numeroOrden: d.numeroOrden, fechaOrden: d.fechaOrden, pdf: d.pdfDataUrl, estadoGeneral: d.estadoGeneral, examenes: d.examenes }]
+      .concat((d.historial || []).map(function (h) { return { codigo: h.codigo, numeroOrden: h.numeroOrden, fechaOrden: h.fechaOrden, pdf: null, estadoGeneral: null, examenes: null }; }));
     todas.sort(function (a, b) { return String(b.fechaOrden || '').localeCompare(String(a.fechaOrden || '')); });
     var main = todas[0], rest = todas.slice(1);
     var small = window.matchMedia('(max-width: 760px)').matches;
+
+    // Estado por examen (ver estadoGeneral/examenes en resultadosPublicos,
+    // publicado por BIOsoft) — "parcial" ocurre cuando algún examen de la
+    // orden (ej. un cultivo) todavía no está validado; el PDF ya lo aclara
+    // adentro, pero mostrarlo también aquí evita que el paciente piense que
+    // le falta algo o que el sitio se equivocó al no traer el resto.
+    function estadoHtml(info) {
+      if (!info.examenes || !info.examenes.length) return '';
+      var esParcial = info.estadoGeneral === 'parcial';
+      var listos = info.examenes.filter(function (ex) { return ex.listo; }).length;
+      var pill = '<div class="bs__estado ' + (esParcial ? 'bs__estado--parcial' : 'bs__estado--completo') + '">' +
+        (esParcial ? '⏳ Resultado parcial — ' + listos + ' de ' + info.examenes.length + ' exámenes listos' : '✅ Resultado completo') + '</div>';
+      var filas = '<div class="bs__examenes">' + info.examenes.map(function (ex) {
+        return '<div class="bs__examen-row ' + (ex.listo ? 'is-listo' : 'is-pendiente') + '"><span>' + esc(ex.nombre || 'Examen') + '</span><span class="tag">' + (ex.listo ? '✅ Listo' : '⏳ En proceso') + '</span></div>';
+      }).join('') + '</div>';
+      return pill + filas;
+    }
 
     function fileName(e) { return 'Resultado-' + (e.numeroOrden || e.codigo) + '.pdf'; }
     function ensurePdf(e) {
@@ -753,29 +772,41 @@
         '<button type="button" class="btn btn--outline btn--sm" data-h="' + i + '">' + icon('file') + 'Descargar</button></div>';
     }).join('') + '</div>' : '';
 
-    openModal('<div class="bs">' +
-      '<div class="bs__head"><span class="bs__ok">' + icon('check') + '</span><div><small>Resultado disponible</small><h3>' + esc(d.nombrePaciente || 'Paciente') + '</h3>' +
-      '<p>Orden No. ' + esc(main.numeroOrden || '—') + ' · ' + esc(fmtFecha(main.fechaOrden)) + '</p></div></div>' +
-      '<div class="bs__actions"><button type="button" class="btn btn--accent" id="bsDown">' + icon('file') + 'Descargar PDF</button>' +
-      '<button type="button" class="btn btn--ghost" id="bsOpen">' + icon('arrow') + 'Abrir en pestaña nueva</button></div>' +
-      (small ? '' : '<div class="bs__viewer" id="bsViewer"><div class="bs__loading">Cargando resultado…</div></div>') +
-      hist +
-      '<p class="bs__note">' + icon('lock') + '<span>Resultado validado por bioanalista. Ante cualquier duda, consulte a su médico tratante.</span></p>' +
-      '</div>', true);
+    function pintar() {
+      openModal('<div class="bs">' +
+        '<div class="bs__head"><span class="bs__ok">' + icon('check') + '</span><div><small>Resultado disponible</small><h3>' + esc(d.nombrePaciente || 'Paciente') + '</h3>' +
+        '<p>Orden No. ' + esc(main.numeroOrden || '—') + ' · ' + esc(fmtFecha(main.fechaOrden)) + '</p></div></div>' +
+        estadoHtml(main) +
+        '<div class="bs__actions"><button type="button" class="btn btn--accent" id="bsDown">' + icon('file') + 'Descargar PDF</button>' +
+        '<button type="button" class="btn btn--ghost" id="bsOpen">' + icon('arrow') + 'Abrir en pestaña nueva</button></div>' +
+        (small ? '' : '<div class="bs__viewer" id="bsViewer"><div class="bs__loading">Cargando resultado…</div></div>') +
+        hist +
+        '<p class="bs__note">' + icon('lock') + '<span>Resultado validado por bioanalista. Ante cualquier duda, consulte a su médico tratante.</span></p>' +
+        '</div>', true);
 
-    $('#bsDown').onclick = function () { download(main, this); };
-    $('#bsOpen').onclick = function () {
-      var w = window.open('', '_blank');
-      ensurePdf(main).then(function (p) {
-        if (!p) throw new Error();
-        if (w) w.location.href = window.BIOSOFT.pdfBlobUrl(p); else download(main, $('#bsDown'));
-      }).catch(function () { if (w) w.close(); toast('No se pudo abrir el resultado.', 'err'); });
-    };
-    $$('[data-h]', $('#modalBody')).forEach(function (b) { b.onclick = function () { download(rest[+b.getAttribute('data-h')], b); }; });
-    if (!small) ensurePdf(main).then(function (p) {
-      var v = $('#bsViewer'); if (!v) return;
-      v.innerHTML = p ? '<iframe title="Resultado del paciente" src="' + window.BIOSOFT.pdfBlobUrl(p) + '#view=FitH"></iframe>' : '<div class="bs__loading">Use el botón «Descargar PDF» para ver su resultado.</div>';
-    });
+      $('#bsDown').onclick = function () { download(main, this); };
+      $('#bsOpen').onclick = function () {
+        var w = window.open('', '_blank');
+        ensurePdf(main).then(function (p) {
+          if (!p) throw new Error();
+          if (w) w.location.href = window.BIOSOFT.pdfBlobUrl(p); else download(main, $('#bsDown'));
+        }).catch(function () { if (w) w.close(); toast('No se pudo abrir el resultado.', 'err'); });
+      };
+      $$('[data-h]', $('#modalBody')).forEach(function (b) { b.onclick = function () { download(rest[+b.getAttribute('data-h')], b); }; });
+      if (!small) ensurePdf(main).then(function (p) {
+        var v = $('#bsViewer'); if (!v) return;
+        v.innerHTML = p ? '<iframe title="Resultado del paciente" src="' + window.BIOSOFT.pdfBlobUrl(p) + '#view=FitH"></iframe>' : '<div class="bs__loading">Use el botón «Descargar PDF» para ver su resultado.</div>';
+      });
+    }
+
+    // Si el más reciente de todos NO es el que se acaba de consultar (vino
+    // del historial, sin estadoGeneral/examenes todavía), se completa con
+    // UNA lectura puntual más por su propio código antes de pintar — nunca
+    // bloquea el resultado si falla, solo se queda sin el detalle por examen.
+    if (main.examenes || main.codigo === d.codigo) { pintar(); return; }
+    window.BIOSOFT.getInfo(main.codigo).then(function (info) {
+      if (info) { main.estadoGeneral = info.estadoGeneral; main.examenes = info.examenes; if (info.pdfDataUrl) main.pdf = info.pdfDataUrl; }
+    }).catch(function () { /* se pinta igual, solo sin el detalle por examen */ }).then(pintar);
   }
 
   function showFrame(url, patient) {
